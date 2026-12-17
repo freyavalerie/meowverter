@@ -1,13 +1,47 @@
-# Meowverter
+![Meowverter, a black cat playing with a rainbow film strip](docs/banner.png)
 
-Meowverter is a desktop converter and downloader for Linux and Windows. Drop a file or a queue onto the window, or paste a video or music link.
+I love FFmpeg. I just don’t want to look up the same command every time I need to make a video smaller.
 
-- Convert to MP4 with HEVC or AV1, or to WebM with VP9.
-- Trim a clip, make a GIF, extract audio to MP3, M4A or WAV, or compare video quality with VMAF.
-- Make an H.264 Discord clip within the selected size budget. A regular target-size conversion is an estimate.
-- Download with yt-dlp. Music links search for a public match, which may be a different recording.
+Most of the time I just want to cut ten seconds out of a recording and send it to someone on Discord. So I made Meowverter. Drop a video in, pick the bit you want, tell it how small it needs to be and hit **Convert**.
 
-## Build and run
+And yes, the rainbow buttons were absolutely necessary. 🏳️‍🌈
+
+## Download
+
+**[Windows setup](../../releases/download/v0.2.0/Meowverter_0.2.0_x64-setup.exe)** · **[Linux AppImage](../../releases/download/v0.2.0/Meowverter_0.2.0_amd64.AppImage)** · **[Debian / Ubuntu](../../releases/download/v0.2.0/Meowverter_0.2.0_amd64.deb)** · [Release notes and checksums](../../releases/latest)
+
+These builds are for 64-bit Intel and AMD PCs. If you’re using Meowverter 0.1.x on Windows, download the new installer here to update. Windows may show an unknown publisher warning because the installer is unsigned.
+
+On Linux, install FFmpeg with FFprobe. For downloads, install a recent yt-dlp and Deno too. If you picked the AppImage, make it executable in your file manager before opening it.
+
+## That one bit I wanted to send
+
+Pick **Discord**, set the size limit and drag the two handles. You can click either handle and tap <kbd>←</kbd> or <kbd>→</kbd> to move one frame at a time. Here I’m keeping the bit from 4 to 14 seconds.
+
+![Meowverter trimming a 25-second video to a 10-second Discord clip with a 10 MB limit](docs/discord.png)
+
+Discord mode makes an H.264 MP4 and checks the finished file against the limit. If it’s too big, Meowverter tries again. If the clip still won’t fit, it’ll tell you. Your original stays where it is by default.
+
+## Sometimes I just want a GIF
+
+Or I’ve got a whole folder of recordings and I really don’t want to do them one at a time.
+
+| Make a GIF | Convert a queue |
+| --- | --- |
+| [![GIF editor showing a three-second selection, 480p resolution and 15 fps](docs/gif.png)](docs/gif.png) | [![Four files in the queue, with progress and time remaining on the first one](docs/queue.png)](docs/queue.png) |
+| Change the frame rate, resolution or colours and watch the size estimate change. | Drop several files at once, pick the settings once and let the queue run. |
+
+## A few other things it does
+
+- **Video** — MP4 with HEVC or AV1, and WebM with VP9. It checks which hardware encoders work and can fall back to the CPU.
+- **Audio** — save just the sound as MP3, M4A or WAV.
+- **Downloads** — paste a supported link into the same window. Music links look for a matching recording on YouTube, so double-check the result.
+- **Quality check** — compare the converted video with the original if your FFmpeg build includes VMAF.
+
+Converted files get `_Meowverter` in the name so they’re easy to spot. If a name is taken, the next copy gets a number.
+
+<details>
+<summary><strong>Build it yourself</strong></summary>
 
 Install Rust, the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform and a recent FFmpeg with FFprobe. Linux uses system media tools. Install yt-dlp and Deno for downloads. The Windows build can fetch verified tool archives on demand.
 
@@ -20,12 +54,6 @@ bash scripts/build-linux.sh
 
 On Windows, run `build-release.bat` and then `run.bat`. The app uses Rust and a static web interface. No frontend package installation is required.
 
-## Privacy and file safety
-
-The default is to keep originals. The window asks before enabling recycling for the session. A trimmed clip, audio extraction or GIF can contain only part of the original, so leave this off for irreplaceable files. Meowverter removes imported media tags and chapters during conversion. It does not anonymize the picture, sound, file name or files fetched directly by the downloader.
-
-Pasted links trigger network requests to the selected service, media hosts and possibly search providers. Do not paste private access links. Update system tools using the package manager. Plain builds have no app release feed. Signed release configuration is described in the [technical notes](docs/HOW-MEOWVERTER-WORKS.md).
-
 ## Tests
 
 From `src-tauri`, run `cargo test --locked` with FFmpeg and FFprobe on PATH. The optional download test needs Python, yt-dlp and a loopback socket. It serves a generated test clip locally.
@@ -36,3 +64,7 @@ python ../scripts/test_auto.py target/release/meowverter
 ```
 
 The second command checks the Linux worker in a disposable directory. No live recordings are needed.
+
+</details>
+
+[How it works, privacy notes and the Linux auto converter](docs/HOW-MEOWVERTER-WORKS.md)
