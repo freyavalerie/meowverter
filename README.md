@@ -10,7 +10,7 @@ And yes, the rainbow buttons were absolutely necessary. 🏳️‍🌈
 
 **[Windows setup](../../releases/download/v0.2.0/Meowverter_0.2.0_x64-setup.exe)** · **[Linux AppImage](../../releases/download/v0.2.0/Meowverter_0.2.0_amd64.AppImage)** · **[Debian / Ubuntu](../../releases/download/v0.2.0/Meowverter_0.2.0_amd64.deb)** · [Release notes and checksums](../../releases/latest)
 
-These builds are for 64-bit Intel and AMD PCs. If you’re using Meowverter 0.1.x on Windows, download the new installer here to update. Windows may show an unknown publisher warning because the installer is unsigned.
+These builds are for 64-bit Intel and AMD PCs. On Windows, run the setup EXE. You don’t need an older version. If prompted on first launch, click **Download FFmpeg** in Meowverter while connected to the internet. Windows may show an unknown publisher warning because the installer is unsigned.
 
 On Linux, install FFmpeg with FFprobe. For downloads, install a recent yt-dlp and Deno too. If you picked the AppImage, make it executable in your file manager before opening it.
 
