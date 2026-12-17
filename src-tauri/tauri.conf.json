@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Meowverter",
-  "version": "0.1.4",
-  "identifier": "com.freyavalerie.meowverter",
+  "version": "0.2.0",
+  "identifier": "app.meowverter.desktop",
   "build": {
     "frontendDist": "../ui"
   },
@@ -24,33 +24,47 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
     }
   },
   "bundle": {
     "active": true,
     "targets": [
-      "nsis"
+      "nsis",
+      "deb",
+      "appimage"
     ],
     "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.png"
     ],
     "windows": {
       "nsis": {
         "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "ffmpeg",
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0 | libgtk-3-0t64"
+        ],
+        "recommends": [
+          "yt-dlp"
+        ],
+        "section": "video"
       }
     }
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM2OEI0Q0E1RUZDRThDNzcKUldSM2pNN3ZwVXlMTmxld1czUGNnVmZYdmpYVmFoTys2RnlpeUtZYjNaNVdOOGdzL3BJaGUzcjUK",
-      "endpoints": [
-        "https://github.com/freyavalerie/meowverter/releases/latest/download/latest.json"
-      ]
+      "endpoints": []
     }
   }
 }

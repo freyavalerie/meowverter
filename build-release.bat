@@ -1,7 +1,6 @@
 @echo off
-rem Build the optimized, console-free release exe.
+setlocal
 cd /d "%~dp0src-tauri"
-cargo build --release
-echo.
-echo Done. Exe: src-tauri\target\release\meowverter.exe
-pause
+cargo build --locked --release
+if errorlevel 1 exit /b 1
+echo Built target\release\meowverter.exe

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <meta name="referrer" content="no-referrer">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Meowverter</title>
@@ -35,9 +36,24 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
           <span id="appUpdateText">Update</span>
         </button>
-        <div class="ff-badge" id="ffBadge"><span class="dot"></span><span id="ffText">checking…</span></div>
+        <div class="ff-badge" id="ffBadge" role="status"><span class="dot"></span><span id="ffText">checking…</span></div>
       </div>
     </header>
+
+    <!-- auto converter: shown while the background batch worker has work -->
+    <section class="auto-bar hidden" id="autoBar">
+      <div class="ab-fill" id="abFill"></div>
+      <div class="ab-text">
+        <div class="ab-title" id="abTitle">Auto converter</div>
+        <div class="ab-sub" id="abSub"></div>
+      </div>
+      <div class="ab-actions">
+        <button class="ghost tiny" id="abPause">Pause after this file</button>
+        <button class="ghost tiny" id="abShutdown">Shut down after this file</button>
+        <button class="ghost tiny hidden" id="abCancel">Cancel</button>
+        <button class="ghost tiny hidden" id="abResume">Resume</button>
+      </div>
+    </section>
 
     <main>
       <!-- return to the unified entry -->
@@ -49,8 +65,8 @@
       <!-- LANDING: paste a link, or upload a video -->
       <!-- link source: shows on the landing and in download mode -->
       <section class="yt-source link-source" id="ytSource">
-        <input type="text" id="ytUrl" class="yt-input" placeholder="Paste a link - YouTube, SoundCloud, Spotify, TikTok…" spellcheck="false" autocomplete="off" />
-        <div class="yt-fetching hidden" id="ytFetching">Reading video…</div>
+        <input type="text" id="ytUrl" class="yt-input" placeholder="Paste a link - YouTube, SoundCloud, Spotify, TikTok…" aria-label="Link to download" spellcheck="false" autocomplete="off" />
+        <div class="yt-fetching hidden" id="ytFetching" role="status" aria-live="polite">Reading video…</div>
         <div class="yt-info hidden" id="ytInfo">
           <img id="ytThumb" alt="" />
           <div class="yt-info-text">
@@ -65,7 +81,7 @@
           <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6 10 6-6 6 6"/><path d="M4 20h16"/></svg>
         </span>
         <span class="up-title">Upload a video</span>
-        <span class="up-sub">click, or drop files - several at once becomes a queue</span>
+        <span class="up-sub">click, drop files, or press Ctrl+O - several at once becomes a queue</span>
       </button>
 
       <!-- convert source: single file + batch queue -->
@@ -95,16 +111,17 @@
 
       <!-- SHARED CONTROLS -->
       <section class="controls" id="controls">
-        <div class="modes" id="modes">
+        <div class="modes" id="modes" role="group" aria-label="What to make">
           <button class="modebtn active" data-mode="video">Video</button>
           <button class="modebtn" data-mode="audio">Audio</button>
           <button class="modebtn" data-mode="gif">GIF</button>
+          <button class="modebtn convert-only" data-mode="discord">Discord</button>
           <div class="mode-glow" id="modeGlow"></div>
         </div>
 
         <div class="group" id="resGroup">
           <label id="resLabel">Resolution</label>
-          <div class="pills" id="resPills">
+          <div class="pills" id="resPills" role="group" aria-labelledby="resLabel">
             <button data-res="source" class="pill active" id="resFirstPill">Source</button>
             <button data-res="2160" class="pill">2160p</button>
             <button data-res="1440" class="pill">1440p</button>
@@ -144,7 +161,7 @@
                 <button data-mb="50" class="pill">50 MB</button>
               </div>
               <div class="slider-row">
-                <input type="range" id="mbSlider" min="2" max="500" value="25" />
+                <input type="range" id="mbSlider" min="2" max="500" value="25" aria-label="Target size in megabytes" />
                 <div class="mb-readout"><span id="mbValue">25</span> MB</div>
               </div>
             </div>
@@ -162,17 +179,28 @@
           </div>
         </div>
 
+        <div class="mode-panel hidden convert-only" id="panel-discord">
+          <div class="group">
+            <label>Max file size · <span id="discordMbValue">10</span> MB</label>
+            <div class="slider-row">
+              <input type="range" id="discordMbSlider" min="0" max="1000" value="371" aria-label="Maximum file size in megabytes" />
+            </div>
+            <p class="hint" id="discordHint">Plays right in the chat. Same resolution and frame rate as the original, always under the size you pick.</p>
+            <p class="hint">Discord limits: 10 MB free · 50 MB Nitro Basic · 500 MB Nitro</p>
+          </div>
+        </div>
+
         <div class="mode-panel hidden convert-only" id="panel-gif">
           <div class="group">
             <label>Frames per second · <span id="fpsValue">15</span> fps</label>
             <div class="slider-row">
-              <input type="range" id="fpsSlider" min="5" max="30" value="15" />
+              <input type="range" id="fpsSlider" min="5" max="30" value="15" aria-label="Frames per second" />
             </div>
           </div>
           <div class="group">
             <label>Quality · <span id="gifQValue">Balanced</span></label>
             <div class="slider-row">
-              <input type="range" id="gifQSlider" min="1" max="5" value="3" />
+              <input type="range" id="gifQSlider" min="1" max="5" value="3" aria-label="GIF quality" />
             </div>
             <p class="hint">Higher = more colors &amp; smoother dithering (bigger file). Lower = smaller, more banding.</p>
           </div>
@@ -180,7 +208,7 @@
 
         <!-- trim (shared, collapsible) -->
         <div class="group trim-group single-only">
-          <button class="trim-toggle" id="trimToggle" aria-expanded="false">
+          <button class="trim-toggle" id="trimToggle" aria-expanded="false" aria-controls="trimPanel">
             <span class="tt-left">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
               Trim clip
@@ -198,14 +226,15 @@
             <div class="dualrange" id="dualrange">
               <div class="track"></div>
               <div class="track-fill" id="trackFill"></div>
-              <input type="range" id="trimStart" min="0" max="1000" value="0" />
-              <input type="range" id="trimEnd" min="0" max="1000" value="1000" />
+              <input type="range" id="trimStart" min="0" max="1000" value="0" aria-label="Clip start" />
+              <input type="range" id="trimEnd" min="0" max="1000" value="1000" aria-label="Clip end" />
             </div>
             <div class="trim-times">
               <span id="trimStartLabel">0:00</span>
               <button class="ghost tiny" id="trimReset">Reset</button>
               <span id="trimEndLabel">0:00</span>
             </div>
+            <p class="hint trim-hint">Click a handle, then use ← → to move it one frame at a time (hold to go faster).</p>
           </div>
         </div>
 
@@ -248,15 +277,18 @@
           <span id="ytSizeEst" class="yt-size"></span>saves to your <b>Downloads</b> folder
         </div>
 
-        <button class="convert" id="convertBtn"><span class="convert-label">Convert</span></button>
+        <button class="convert" id="convertBtn" title="Ctrl+Enter"><span class="convert-label">Convert</span></button>
       </section>
     </main>
   </div>
 
+  <!-- shown while files are dragged over a window that already has a source -->
+  <div class="drop-hint" id="dropHint" aria-hidden="true"><span id="dropHintText">Drop to convert</span></div>
+
   <!-- progress overlay (shared) -->
-  <div class="overlay hidden" id="progressOverlay">
+  <div class="overlay hidden" id="progressOverlay" role="dialog" aria-modal="true" aria-labelledby="progTitle">
     <div class="overlay-card">
-      <div class="ring">
+      <div class="ring" id="ring" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="progTitle">
         <svg viewBox="0 0 120 120" width="150" height="150">
           <defs>
             <linearGradient id="ringg" x1="0" y1="0" x2="1" y2="1">
@@ -275,6 +307,7 @@
       </div>
       <div class="prog-meta">
         <div class="prog-title" id="progTitle">Converting…</div>
+        <div class="prog-file hidden" id="progFile"></div>
         <div class="prog-sub" id="progSub">warming up the encoder</div>
       </div>
       <button class="ghost danger" id="cancelBtn">Cancel</button>
@@ -282,13 +315,15 @@
   </div>
 
   <!-- done overlay (shared) -->
-  <div class="overlay hidden" id="doneOverlay">
+  <div class="overlay hidden" id="doneOverlay" role="dialog" aria-modal="true" aria-labelledby="doneTitle">
     <div class="overlay-card">
       <div class="success-mark">
         <svg viewBox="0 0 24 24" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
       </div>
-      <div class="prog-title">All done ✨</div>
+      <div class="prog-title" id="doneTitle">All done ✨</div>
+      <div class="prog-file hidden" id="doneFile"></div>
       <div class="prog-sub" id="doneSub">your file is ready</div>
+      <div class="done-warning hidden" id="doneWarning"></div>
       <div class="vmaf-result hidden" id="vmafResult"></div>
       <div class="done-actions">
         <button class="btn-primary" id="revealBtn">Show in folder</button>
@@ -299,7 +334,7 @@
   </div>
 
   <!-- ffmpeg setup overlay -->
-  <div class="overlay hidden" id="setupOverlay">
+  <div class="overlay hidden" id="setupOverlay" role="dialog" aria-modal="true">
     <div class="overlay-card">
       <div class="prog-title">One-time setup</div>
       <div class="prog-sub" id="setupSub">Meowverter needs FFmpeg - the engine that does the converting. Want me to grab it? (~160&nbsp;MB, one&#8209;time)</div>
@@ -307,6 +342,17 @@
       <div class="done-actions">
         <button class="btn-primary" id="dlBtn">Download FFmpeg</button>
       </div>
+    </div>
+  </div>
+
+  <!-- messages and questions (replaces the system alert / confirm boxes) -->
+  <div class="overlay hidden" id="dialogOverlay" role="alertdialog" aria-modal="true" aria-labelledby="dialogTitle" aria-describedby="dialogMessage">
+    <div class="overlay-card dialog-card">
+      <div class="dialog-mark" id="dialogMark" aria-hidden="true">!</div>
+      <div class="prog-title" id="dialogTitle"></div>
+      <div class="dialog-message" id="dialogMessage"></div>
+      <div class="dialog-detail hidden" id="dialogDetail"></div>
+      <div class="done-actions" id="dialogActions"></div>
     </div>
   </div>
 

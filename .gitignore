@@ -14,3 +14,16 @@ updater.key*
 Thumbs.db
 .DS_Store
 *.log
+
+# Local configuration, credentials and generated files
+.env
+.env.*
+*.pem
+*.pfx
+*.p12
+*.local.json
+*.local.toml
+.stfolder/
+.stignore
+.stversions/
+/src-tauri/gen/

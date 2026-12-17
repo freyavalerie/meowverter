@@ -8,18 +8,18 @@
     4. publishes a GitHub Release with the installer, .sig, and latest.json
 
   Usage (from the Meowverter folder):
-    powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Version 0.2.0 -Notes "Faster drops, bug fixes"
-    powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Notes "Small fixes"   # keep current version
+    powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Repo owner/project -Version 0.2.0 -Notes "Faster drops, bug fixes"
+    powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Repo owner/project -Notes "Small fixes"   # keep current version
 
   Requirements:
-    - gh CLI logged in as the account that owns the repo (freyavalerie)
+    - gh CLI logged in as the account that owns the repo
     - the signing key at  %USERPROFILE%\.meowverter\updater.key
     - a git remote 'origin' pointing at the GitHub repo
 #>
 param(
   [string]$Version = "",
   [string]$Notes   = "",
-  [string]$Repo    = "freyavalerie/meowverter"
+  [string]$Repo    = $env:MEOWVERTER_REPO
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,6 +32,8 @@ $keyFile = Join-Path $env:USERPROFILE ".meowverter\updater.key"
 function Fail($m) { Write-Host "`n[X] $m" -ForegroundColor Red; exit 1 }
 
 # --- 0. sanity ---
+if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { Fail "Specify -Repo owner/project" }
+if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+$') { Fail "Expected a numeric major.minor.patch version" }
 if (-not (Test-Path $keyFile)) { Fail "Signing key not found at $keyFile (back this up - it's the only way to ship trusted updates)." }
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail "GitHub CLI (gh) not found on PATH." }
 
@@ -54,18 +56,26 @@ $tag = "v$ver"
 Write-Host "Releasing Meowverter $tag" -ForegroundColor Cyan
 
 # --- 2. build signed ---
-$env:TAURI_SIGNING_PRIVATE_KEY          = (Get-Content $keyFile -Raw)
-$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-Stop-Process -Name meowverter -Force -ErrorAction SilentlyContinue
+
+$override = Join-Path $src "release.local.json"
+if (Test-Path $override) { Fail "Remove the old release.local.json override first." }
+$feed = "https://github.com/$Repo/releases/latest/download/latest.json"
 Push-Location $src
 try {
-  cargo tauri build --bundles nsis
+  $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $keyFile -Raw)
+  $config = @{ plugins = @{ updater = @{ endpoints = @($feed) } } } | ConvertTo-Json -Depth 6
+  [IO.File]::WriteAllText($override, $config)
+  cargo tauri build --bundles nsis --config $override
   if ($LASTEXITCODE -ne 0) { Fail "cargo tauri build failed" }
-} finally { Pop-Location }
+} finally {
+  Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+  Remove-Item $override -ErrorAction SilentlyContinue
+  Pop-Location
+}
 
 $bundle = Join-Path $src "target\release\bundle\nsis"
-$exe = Get-ChildItem "$bundle\*_x64-setup.exe"     | Select-Object -First 1
-$sig = Get-ChildItem "$bundle\*_x64-setup.exe.sig" | Select-Object -First 1
+$exe = Get-Item "$bundle\Meowverter_${ver}_x64-setup.exe"
+$sig = Get-Item "$($exe.FullName).sig"
 if (-not $exe -or -not $sig) { Fail "build didn't produce both the installer and its .sig" }
 
 # --- 3. write latest.json (the updater manifest) ---

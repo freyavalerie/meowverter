@@ -50,13 +50,13 @@ async function mockInvoke(cmd, args) {
         size_bytes: 168_000_000,
       };
     case "pick_inputs":
-      return ["C:\\Users\\freya\\Videos\\my cool clip.mp4"];
+      return ["D:\\Media\\Videos\\my cool clip.mp4"];
     case "pick_folder":
       return "D:\\Converted";
     case "notify_done":
       return null;
     case "pick_output":
-      return "C:\\Users\\freya\\Videos\\" + args.defaultName;
+      return "D:\\Media\\Videos\\" + args.defaultName;
     case "thumbnail":
       return mockThumb(args.time || 0);
     case "estimate_gif": {
@@ -97,7 +97,7 @@ async function mockInvoke(cmd, args) {
         if (p >= 100) {
           clearInterval(t);
           mockEmit("yt", { stage: "progress", percent: 100, status: "Finishing up…" });
-          setTimeout(() => mockEmit("yt", { stage: "done", path: "C:\\Users\\freya\\Downloads\\Cool Video [abc123].mp4" }), 450);
+          setTimeout(() => mockEmit("yt", { stage: "done", path: "D:\\Media\\Downloads\\Cool Video [abc123].mp4" }), 450);
         } else {
           mockEmit("yt", { stage: "progress", percent: p, status: "Downloading… 3.2MiB/s" });
         }
@@ -200,13 +200,76 @@ function fmtBytes(b) {
   return `${b.toFixed(b < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
 }
 function splitPath(p) {
-  const sep = p.includes("\\") ? "\\" : "/";
+  const sep = !p.startsWith("/") && p.includes("\\") ? "\\" : "/";
   const i = p.lastIndexOf(sep);
   const dir = i >= 0 ? p.slice(0, i) : "";
   const name = i >= 0 ? p.slice(i + 1) : p;
   const dot = name.lastIndexOf(".");
   const base = dot > 0 ? name.slice(0, dot) : name;
   return { dir, name, base, sep };
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// write text only when it changed: an unchanged status that is re-set every
+// poll would still be laid out and painted again each time
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+// ---- in-app messages ---------------------------------------
+// Errors and questions show in the app's own card instead of the system's
+// alert/confirm boxes, which look foreign, block the whole webview while
+// they are up, and can't carry a details line.
+let dialogResolve = null, dialogReturnFocus = null, dialogCancelValue = null;
+function showDialog({ title, message, detail = "", kind = "error", buttons }) {
+  if (dialogResolve) closeDialog(dialogCancelValue); // one at a time: the newer one wins
+  buttons = buttons || [{ label: "OK", value: true, primary: true }];
+  $("dialogOverlay").dataset.kind = kind;
+  $("dialogMark").textContent = kind === "ask" ? "?" : "!";
+  $("dialogTitle").textContent = title;
+  $("dialogMessage").textContent = message;
+  $("dialogDetail").textContent = detail;
+  $("dialogDetail").classList.toggle("hidden", !detail);
+  const actions = $("dialogActions");
+  actions.textContent = "";
+  let first = null;
+  dialogCancelValue = null;
+  for (const b of buttons) {
+    const el = document.createElement("button");
+    el.className = b.primary ? "btn-primary" : b.danger ? "ghost danger" : "ghost";
+    el.textContent = b.label;
+    el.addEventListener("click", () => closeDialog(b.value));
+    actions.appendChild(el);
+    if (b.primary || !first) first = el;
+    if (b.cancel) dialogCancelValue = b.value;
+  }
+  if (buttons.length === 1) dialogCancelValue = buttons[0].value;
+  dialogReturnFocus = document.activeElement;
+  $("dialogOverlay").classList.remove("hidden");
+  if (first) first.focus();
+  return new Promise((resolve) => { dialogResolve = resolve; });
+}
+function closeDialog(value) {
+  $("dialogOverlay").classList.add("hidden");
+  const resolve = dialogResolve;
+  dialogResolve = null;
+  if (dialogReturnFocus && dialogReturnFocus.isConnected) dialogReturnFocus.focus();
+  dialogReturnFocus = null;
+  if (resolve) resolve(value);
+}
+function showError(title, message, detail) {
+  return showDialog({ title, message: String(message || ""), detail });
+}
+function askUser(title, message, yesLabel) {
+  return showDialog({
+    title, message, kind: "ask",
+    buttons: [
+      { label: yesLabel, value: true, primary: true },
+      { label: "Not now", value: false, cancel: true },
+    ],
+  });
 }
 
 // ---- state -------------------------------------------------
@@ -219,7 +282,7 @@ const state = {
   queue: [],
   ytInfoFailed: false,
   dlUrl: null, // the URL we actually download (= the pasted link, or a Spotify→YouTube match)
-  deleteOriginal: localStorage.getItem("meowverter_delorig") === "1",
+  deleteOriginal: false,
   batchOutDir: localStorage.getItem("meowverter_batchoutdir") || "", // "" = same folder as each file
   mode: "video",
   resolution: "source",
@@ -227,6 +290,7 @@ const state = {
   quality: "balanced",
   sizeMode: "quality",
   targetMb: 25,
+  discordMb: Math.min(500, Math.max(1, +localStorage.getItem("meowverter_discordmb") || 10)),
   audioFormat: "mp3",
   fps: 15,
   gifQuality: 3,
@@ -305,7 +369,8 @@ async function checkAppUpdate() {
 $("appUpdatePill").addEventListener("click", async () => {
   const pill = $("appUpdatePill");
   if (appUpdating) return;
-  if (!confirm("Update Meowverter now?\n\nIt'll download, install, and reopen automatically.")) return;
+  if (!(await askUser("Update Meowverter now?", "It'll download, install, and reopen by itself.", "Update"))) return;
+  if (appUpdating) return;
   appUpdating = true;
   pill.classList.add("busy");
   $("appUpdateText").textContent = "Updating… 0%";
@@ -315,7 +380,7 @@ $("appUpdatePill").addEventListener("click", async () => {
     appUpdating = false;
     pill.classList.remove("busy");
     $("appUpdateText").textContent = "Update";
-    alert("Couldn't install the update:\n" + e + "\n\nYou can also grab the latest installer from the releases page.");
+    showError("Couldn't install the update", "You can also grab the latest installer from the releases page.", String(e));
   }
 });
 listen("app-update", ({ payload }) => {
@@ -376,6 +441,7 @@ listen("setup", ({ payload }) => {
 
 // ---- loading a file ----------------------------------------
 async function pickFile() {
+  if (batchRunning) return;
   const paths = await invoke("pick_inputs");
   if (!paths || !paths.length) return;
   if (paths.length === 1) loadFile(paths[0]);
@@ -399,6 +465,7 @@ async function loadFile(path) {
   $("fileName").title = path;
   $("metaChips").innerHTML = `<span class="chip chip-loading">reading…</span>`;
   updateControlsVisibility();
+  updateConvertLabel(); // Convert waits for the file's details
   fitWindow(true);
 
   let info;
@@ -406,10 +473,11 @@ async function loadFile(path) {
     info = await invoke("probe", { path });
   } catch (e) {
     if (generation !== sourceGeneration || state.input !== path) return;
-    alert("Couldn't read that file:\n" + e);
     state.input = null;
+    setAppModeVisuals("landing"); // back to the start instead of an empty page
     updateControlsVisibility();
     fitWindow(true);
+    showError("Couldn't read that file", "It may be damaged, still being written, or not a video or audio file.", String(e));
     return;
   }
   if (generation !== sourceGeneration || state.input !== path) return;
@@ -417,8 +485,9 @@ async function loadFile(path) {
   state.trimStart = 0;
   state.trimEnd = info.duration;
   state.trimEnabled = false;
-  // fresh caches for this file; ~120 cached frame steps across its length
-  thumbCache.clear();
+  // fresh caches for this file; stand-in preview frames may be up to half of
+  // 1/120th of its length away while the exact one loads
+  thumbCache.clear(); thumbChars = 0;
   gifEstCache.clear();
   thumbGrid = Math.max(0.5, (info.duration || 10) / 120);
 
@@ -432,7 +501,8 @@ async function loadFile(path) {
   if (info.vcodec) chips.push(info.vcodec.toUpperCase());
   if (info.has_audio && info.acodec) chips.push("🔊 " + info.acodec.toUpperCase());
   if (info.size_bytes) chips.push(fmtBytes(info.size_bytes));
-  $("metaChips").innerHTML = chips.map((c) => `<span class="chip">${c}</span>`).join("");
+  $("metaChips").innerHTML = chips.map((c) => `<span class="chip">${escapeHtml(c)}</span>`).join("");
+  updateConvertLabel();
 
   // hide upscale presets above the source resolution
   refreshResPills();
@@ -456,17 +526,27 @@ async function loadFile(path) {
 function setMode(mode) {
   state.mode = mode;
   document.querySelectorAll("#modes .modebtn").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
-  const idx = ["video", "audio", "gif"].indexOf(mode);
+  const idx = ["video", "audio", "gif", "discord"].indexOf(mode);
   $("modeGlow").style.transform = `translateX(${idx * 100}%)`;
 
   $("panel-video").classList.toggle("hidden", mode !== "video");
   $("panel-audio").classList.toggle("hidden", mode !== "audio");
   $("panel-gif").classList.toggle("hidden", mode !== "gif");
-  $("resGroup").classList.toggle("hidden", mode === "audio");
+  $("panel-discord").classList.toggle("hidden", mode !== "discord");
+  $("resGroup").classList.toggle("hidden", mode === "audio" || mode === "discord");
   recomputeOutput();
   updateEstimate();
   updateTrimStageVisibility();
+  warmEncoder();
+  syncPressed();
   fitWindow(true);
+}
+
+// Settle the video encoder (a GPU probe the first time) while settings are
+// being picked, so Convert starts encoding straight away.
+function warmEncoder() {
+  if (state.appMode !== "convert" || state.mode !== "video") return; // Discord always encodes on the CPU
+  invoke("prepare_encoder", { format: state.format }).catch(() => {});
 }
 
 document.querySelectorAll("#modes .modebtn").forEach((b) =>
@@ -484,7 +564,7 @@ function wirePills(containerId, attr, key, after) {
   );
 }
 wirePills("resPills", "res", "resolution", () => { recomputeOutput(); updateEstimate(); });
-wirePills("fmtPills", "fmt", "format", () => { recomputeOutput(); updateEstimate(); });
+wirePills("fmtPills", "fmt", "format", () => { recomputeOutput(); updateEstimate(); warmEncoder(); });
 wirePills("qualityRow", "q", "quality", updateEstimate);
 wirePills("audioPills", "af", "audioFormat", () => { recomputeOutput(); updateEstimate(); });
 
@@ -519,6 +599,40 @@ $("mbSlider").addEventListener("input", (e) => {
   $("targetRow").querySelectorAll(".pill").forEach((x) => x.classList.remove("active"));
   updateEstimate();
 });
+
+// Discord max size: the slider runs 1-500 MB on a log scale, so the small
+// sizes that matter most (10 MB) get most of the travel.
+const DISCORD_MAX_MB = 500;
+const discordMbFromPos = (pos) => Math.max(1, Math.round(Math.exp((pos / 1000) * Math.log(DISCORD_MAX_MB))));
+const discordPosFromMb = (mb) => Math.round((Math.log(mb) / Math.log(DISCORD_MAX_MB)) * 1000);
+$("discordMbSlider").value = discordPosFromMb(state.discordMb);
+$("discordMbValue").textContent = state.discordMb;
+$("discordMbSlider").addEventListener("input", (e) => {
+  state.discordMb = discordMbFromPos(+e.target.value);
+  $("discordMbValue").textContent = state.discordMb;
+  localStorage.setItem("meowverter_discordmb", state.discordMb);
+  updateEstimate();
+});
+
+// How the picture will hold up at this size, from bits per pixel per frame
+// (same budget the encoder gets: 95% of the size minus the audio).
+function updateDiscordHint() {
+  const el = $("discordHint");
+  const info = state.info;
+  if (!el || !info || !info.width || !info.height || state.batch) {
+    if (el) el.textContent = "Plays right in the chat. Same resolution and frame rate as the original, always under the size you pick.";
+    return;
+  }
+  const dur = Math.max(0.1, state.trimEnabled ? (state.trimEnd - state.trimStart) : info.duration);
+  const totalKbps = (state.discordMb * 0.95 * 8192) / dur;
+  const audioKbps = !info.has_audio ? 0 : totalKbps >= 2000 ? 128 : totalKbps >= 600 ? 96 : 64;
+  const videoKbps = Math.max(80, totalKbps - audioKbps);
+  const fps = info.fps > 0 ? info.fps : 30;
+  const bpp = (videoKbps * 1000) / (info.width * info.height * fps);
+  const look = bpp >= 0.1 ? "looks great" : bpp >= 0.05 ? "looks good" : bpp >= 0.025 ? "looks okay" : "will look blocky, try a bigger size or a shorter trim";
+  const mbps = videoKbps >= 1000 ? `${(videoKbps / 1000).toFixed(1)} Mbps` : `${Math.round(videoKbps)} kbps`;
+  el.textContent = `${info.width}×${info.height} at ${Math.round(fps)} fps, ${mbps}: ${look}.`;
+}
 
 // fps slider
 $("fpsSlider").addEventListener("input", (e) => {
@@ -574,9 +688,50 @@ function updateTrim(which) {
   updateEstimate();
 }
 
-let thumbTimer;
-const thumbCache = new Map();   // grid-time(sec) -> data URL, cleared per source
-let thumbGrid = 1;              // seconds between cached frames (set on load)
+// Frames for the big preview. One ffmpeg grab runs at a time, always for the
+// newest handle position: dragging never stacks up processes, and a slow older
+// frame can't land on top of a newer one. Frames are exact; while one loads,
+// the nearest frame already grabbed stands in.
+const THUMB_CACHE_MAX = 150;
+const THUMB_CHAR_LIMIT = 12 * 1024 * 1024;
+let thumbChars = 0;
+const THUMB_TIMEOUT_MS = 10000; // a stalled grab (sleeping/network drive) mustn't freeze the preview
+const thumbCache = new Map();   // time (ms) -> data URL, cleared per source, oldest first
+let thumbGrid = 1;              // seconds; a stand-in may be half of this away (set on load)
+let thumbWant = null;           // newest position asked for: { ms, source, seq }
+let thumbBusy = false;
+let thumbSeq = 0;               // bumps with every request
+let thumbShownSeq = 0;          // request whose frame is on screen
+
+function showThumb(url, seq) {
+  if (seq < thumbShownSeq) return; // a newer position is already showing
+  thumbShownSeq = seq;
+  $("thumbView").src = url;
+}
+function rememberThumb(ms, url) {
+  thumbChars -= thumbCache.get(ms)?.length || 0;
+  thumbCache.delete(ms);           // re-inserting marks it most recently used
+  thumbCache.set(ms, url);
+  thumbChars += url.length;
+  while (thumbCache.size > THUMB_CACHE_MAX || thumbChars > THUMB_CHAR_LIMIT) {
+    const oldest = thumbCache.keys().next().value;
+    thumbChars -= thumbCache.get(oldest).length;
+    thumbCache.delete(oldest);
+  }
+}
+function nearestThumb(ms) {
+  let best = null, bestGap = thumbGrid * 500;
+  for (const [key, url] of thumbCache) {
+    const gap = Math.abs(key - ms);
+    if (gap <= bestGap) { bestGap = gap; best = url; }
+  }
+  return best;
+}
+// grab frames at the preview's real size (device pixels) so it stays sharp
+function thumbHeight() {
+  const h = $("thumbView").getBoundingClientRect().height || 375;
+  return Math.round(h * (window.devicePixelRatio || 1));
+}
 
 // Show whichever point is being adjusted in the single big preview.
 function scheduleThumb(which) {
@@ -589,24 +744,45 @@ function scheduleThumb(which) {
     return;
   }
   if (!state.input || !(state.info && state.info.has_video)) return;
-  const source = state.input;
-  const key = Math.round(t / thumbGrid) * thumbGrid;
-  if (thumbCache.has(key)) {            // already grabbed → show instantly, no ffmpeg
-    $("thumbView").src = thumbCache.get(key);
-    clearTimeout(thumbTimer);
+  const seq = ++thumbSeq;
+  const ms = Math.round(t * 1000);
+  const hit = thumbCache.get(ms);
+  if (hit) {                            // already grabbed → show instantly, no ffmpeg
+    rememberThumb(ms, hit);
+    thumbWant = null;
+    showThumb(hit, seq);
     return;
   }
-  clearTimeout(thumbTimer);
-  thumbTimer = setTimeout(() => loadThumb(key, source), 90);
+  const near = nearestThumb(ms);
+  if (near) showThumb(near, seq);
+  thumbWant = { ms, source: state.input, seq };
+  if (!thumbBusy) pumpThumbs();
 }
-async function loadThumb(key, source) {
-  if (source !== state.input) return;
-  if (thumbCache.has(key)) { $("thumbView").src = thumbCache.get(key); return; }
+async function pumpThumbs() {
+  thumbBusy = true;
   try {
-    const d = await invoke("thumbnail", { path: source, time: Math.max(0, key) });
-    if (d && source === state.input) { thumbCache.set(key, d); $("thumbView").src = d; }
-  } catch (e) {
-    /* a failed frame grab shouldn't break anything */
+    while (thumbWant) {
+      const { ms, source, seq } = thumbWant;
+      thumbWant = null;
+      if (source !== state.input) continue;
+      let url = thumbCache.get(ms);
+      if (!url) {
+        try {
+          let timeout;
+          url = await Promise.race([
+            invoke("thumbnail", { path: source, time: ms / 1000, height: thumbHeight() }),
+            new Promise((resolve) => { timeout = setTimeout(() => resolve(null), THUMB_TIMEOUT_MS); }),
+          ]).finally(() => clearTimeout(timeout));
+        } catch (e) {
+          url = null; // a failed frame grab shouldn't break anything
+        }
+        if (!url || source !== state.input) continue;
+        rememberThumb(ms, url);
+      }
+      showThumb(url, seq);
+    }
+  } finally {
+    thumbBusy = false;
   }
 }
 function curDuration() {
@@ -666,10 +842,15 @@ $("trimToggle").addEventListener("click", () => {
 function currentExt() {
   if (state.mode === "audio") return state.audioFormat;
   if (state.mode === "gif") return "gif";
+  if (state.mode === "discord") return "mp4";
   return { mp4_h264: "mp4", mp4_h265: "mp4", mp4_av1: "mp4", webm: "webm", mkv: "mkv" }[state.format] || "mp4";
 }
 let lastOutDir = localStorage.getItem("meowverter_outdir") || "";
 function recomputeOutput() {
+  if (state.userOutput && state.output) {
+    const {dir,sep,base} = splitPath(state.output);
+    state.output = dir + sep + base + "." + currentExt();
+  }
   if (!state.input || state.userOutput) {
     updateOutLabel();
     return;
@@ -718,6 +899,7 @@ function estimateBytes() {
     return kbps * KBPS * dur;
   }
   // gif is handled separately (sample-encoded) in updateEstimate
+  if (state.mode === "discord") return state.discordMb * 1024 * 1024;
   // video
   if (state.sizeMode === "target") return state.targetMb * 1024 * 1024;
   const h = state.resolution === "source" ? (info.height || 1080) : +state.resolution;
@@ -736,9 +918,10 @@ function updateEstimate() {
     scheduleGifEstimate();
     return;
   }
+  if (state.mode === "discord") updateDiscordHint();
   const bytes = estimateBytes();
   if (bytes == null) { el.textContent = "-"; return; }
-  const isTarget = state.mode === "video" && state.sizeMode === "target";
+  const isTarget = (state.mode === "video" && state.sizeMode === "target") || state.mode === "discord";
   el.textContent = (isTarget ? "≤ " : "≈ ") + fmtBytes(bytes);
 }
 
@@ -823,22 +1006,62 @@ function scheduleYtSize() {
 // ---- convert -----------------------------------------------
 const RING_C = 326.7;
 function setRing(pct) {
+  pct = Math.max(0, Math.min(100, pct || 0));
   $("ringFg").style.strokeDashoffset = RING_C * (1 - pct / 100);
-  $("pctValue").textContent = Math.round(pct);
+  const shown = String(Math.round(pct));
+  setText($("pctValue"), shown);
+  $("ring").setAttribute("aria-valuenow", shown);
+}
+// One job (a convert or a download) at a time. While it runs the button that
+// started it still has the focus underneath the overlay, so Enter or Space
+// would start a second one - which the backend refuses, and whose error used
+// to close the progress view of the job that was still running.
+let jobBusy = false, jobStarted = 0;
+function openProgress(title, sub, fileName) {
+  jobBusy = true;
+  jobStarted = performance.now();
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  setRing(0);
+  $("progTitle").textContent = title;
+  $("progSub").textContent = sub;
+  $("progFile").textContent = fileName || "";
+  $("progFile").classList.toggle("hidden", !fileName);
+  $("cancelBtn").disabled = false;
+  $("cancelBtn").textContent = "Cancel";
+  $("progressOverlay").classList.remove("hidden");
+}
+function closeProgress() {
+  jobBusy = false;
+  $("progressOverlay").classList.add("hidden");
+}
+// "0:59 left · 3.2x · 0:12 so far". The time left comes from ffmpeg's own
+// speed when it reports one, otherwise from how long the job took so far.
+function progressLine(pct, speedText, extra) {
+  const bits = [];
+  const elapsed = (performance.now() - jobStarted) / 1000;
+  const sp = parseFloat(speedText); // "3.2x" -> 3.2
+  if (sp > 0 && convDur > 0 && pct > 0) bits.push(fmtTime((convDur * (1 - pct / 100)) / sp) + " left");
+  else if (pct >= 3 && elapsed >= 3) bits.push(fmtTime((elapsed * (100 - pct)) / pct) + " left");
+  if (extra) bits.push(extra);
+  if (speedText && sp > 0) bits.push(speedText);
+  if (elapsed >= 5) bits.push(fmtTime(elapsed) + " so far");
+  return bits.join(" · ") || "encoding";
 }
 let convDur = 0; // duration of the current convert, for ETA
 let vmafCtx = null; // {reference, distorted, refStart} for the quality check
 // batch state (declared early so the convert listener can route to it)
+let batchCancelling = false;
 let batchActive = -1, batchResolve = null, batchReject = null, batchRunning = false, lastOutputSize = 0;
 
 $("convertBtn").addEventListener("click", () => {
+  if (jobBusy) return;
   if (state.appMode === "youtube") return startYoutube();
   if (state.batch) return runBatch();
   startConvert();
 });
 
 async function startConvert() {
-  if (!state.input) return;
+  if (!state.input || !state.info) return;
   const full = state.info ? state.info.duration : 0;
   const dur = state.trimEnabled ? Math.max(0.1, state.trimEnd - state.trimStart) : (full || 0.1);
   convDur = dur;
@@ -850,9 +1073,10 @@ async function startConvert() {
     resolution: state.resolution,
     format: state.format,
     quality: state.quality,
-    targetSizeMb: state.mode === "video" && state.sizeMode === "target" ? state.targetMb : null,
-    trimStart: state.trimEnabled && state.trimStart > 0.05 ? state.trimStart : null,
-    trimEnd: state.trimEnabled && state.trimEnd < full - 0.05 ? state.trimEnd : null,
+    targetSizeMb: state.mode === "discord" ? state.discordMb
+      : state.mode === "video" && state.sizeMode === "target" ? state.targetMb : null,
+    trimStart: state.trimEnabled && state.trimStart > 0 ? state.trimStart : null,
+    trimEnd: state.trimEnabled && state.trimEnd < full ? state.trimEnd : null,
     fps: state.mode === "gif" ? state.fps : null,
     gifQuality: state.gifQuality,
     audioFormat: state.audioFormat,
@@ -860,24 +1084,21 @@ async function startConvert() {
     deleteOriginal: state.deleteOriginal,
   };
 
-  setRing(0);
-  $("progTitle").textContent = "Converting…";
-  $("progSub").textContent = "warming up the encoder";
-  $("progressOverlay").classList.remove("hidden");
+  openProgress("Converting…", "warming up the encoder", splitPath(state.input).name);
 
   try {
     await invoke("start_convert", { opts });
   } catch (e) {
-    $("progressOverlay").classList.add("hidden");
-    alert("Couldn't start:\n" + e);
+    closeProgress();
+    showError("Couldn't start the convert", e);
   }
 }
 
 function startYoutube() {
   const url = state.dlUrl || $("ytUrl").value.trim(); // resolved YouTube URL for Spotify links
   if (!url) { $("ytUrl").focus(); return; }
-  if (isMusicLink(url)) { alert("Couldn't find that song to download. Try a different link, or paste the artist and title into a YouTube search."); return; }
-  if (!/^https?:\/\/\S+/i.test(url)) { alert("That doesn't look like a video link."); return; }
+  if (isMusicLink(url)) { showError("Couldn't find that song", "Try a different link, or paste the artist and title into a YouTube search."); return; }
+  if (!/^https?:\/\/\S+/i.test(url)) { showError("That doesn't look like a link", "Paste the full address, starting with https://"); return; }
   const dur = curDuration();
   const opts = {
     url,
@@ -887,42 +1108,35 @@ function startYoutube() {
     trimStart: state.trimEnabled ? state.trimStart : null,
     trimEnd: state.trimEnabled ? state.trimEnd : null,
   };
-  setRing(0);
-  $("progTitle").textContent = "Downloading…";
-  $("progSub").textContent = "reaching YouTube";
-  $("progressOverlay").classList.remove("hidden");
+  convDur = 0;
+  openProgress("Downloading…", "reaching the site", state.ytInfo && state.ytInfo.title ? state.ytInfo.title : "");
   invoke("download_youtube", { opts }).catch((e) => {
-    $("progressOverlay").classList.add("hidden");
-    alert("Couldn't start:\n" + e);
+    closeProgress();
+    showError("Couldn't start the download", e);
   });
 }
 
 listen("convert", ({ payload }) => {
   // batch mode: route progress/result to the active row
   if (batchActive >= 0) {
-    if (payload.stage === "progress") setRowProgress(batchActive, payload.percent || 0);
-    else if (payload.stage === "done") { lastOutputSize = payload.outputSize || 0; if (batchResolve) batchResolve(); }
+    if (payload.stage === "progress") setRowProgress(batchActive, payload.percent || 0, payload);
+    else if (payload.stage === "done") { lastOutputSize = payload.outputSize || 0; if (batchResolve) batchResolve(payload); }
     else if (payload.stage === "error") { if (batchReject) batchReject(payload.message || "failed"); }
     else if (payload.stage === "cancelled") { if (batchReject) batchReject("cancelled"); }
     return;
   }
   if (payload.stage === "progress") {
     setRing(payload.percent || 0);
-    const bits = [];
-    const sp = parseFloat(payload.speed); // "3.2x" -> 3.2
-    if (sp > 0 && convDur > 0 && payload.percent > 0) {
-      bits.push(fmtTime((convDur * (1 - payload.percent / 100)) / sp) + " left");
-    }
-    if (payload.passes > 1) bits.push(`pass ${payload.pass}/${payload.passes}`);
-    if (payload.speed) bits.push(payload.speed);
-    $("progSub").textContent = bits.join(" · ") || "encoding";
+    const pass = payload.passes > 1 ? `pass ${payload.pass}/${payload.passes}` : "";
+    setText($("progSub"), progressLine(payload.percent || 0, payload.speed, pass));
   } else if (payload.stage === "done") {
     setRing(100);
     state.output = payload.output || state.output; // may have taken the original's name
     setTimeout(() => {
-      $("progressOverlay").classList.add("hidden");
+      closeProgress();
       const { name } = splitPath(payload.output || state.output);
-      let sub = name + " is ready";
+      showDone(name, payload.warning);
+      let sub = "your file is ready";
       if (payload.outputSize && state.info && state.info.size_bytes) {
         const inB = state.info.size_bytes, outB = payload.outputSize;
         const pct = Math.round((1 - outB / inB) * 100);
@@ -931,7 +1145,7 @@ listen("convert", ({ payload }) => {
       $("doneSub").textContent = sub;
       $("againBtn").textContent = "Convert another";
       // quality check is offered for single video converts only
-      const canVmaf = state.appMode === "convert" && state.mode === "video" && !!state.input && !state.deleteOriginal;
+      const canVmaf = state.appMode === "convert" && (state.mode === "video" || state.mode === "discord") && !!state.input && !state.deleteOriginal;
       vmafCtx = canVmaf ? { reference: state.input, distorted: payload.output || state.output, refStart: state.trimEnabled ? state.trimStart : 0 } : null;
       $("vmafResult").classList.add("hidden");
       $("vmafResult").textContent = "";
@@ -939,14 +1153,22 @@ listen("convert", ({ payload }) => {
       vb.classList.toggle("hidden", !canVmaf);
       vb.disabled = false; vb.textContent = "Check quality";
       $("doneOverlay").classList.remove("hidden");
+      $("revealBtn").focus();
     }, 300);
   } else if (payload.stage === "cancelled") {
-    $("progressOverlay").classList.add("hidden");
+    closeProgress();
   } else if (payload.stage === "error") {
-    $("progressOverlay").classList.add("hidden");
-    alert("Conversion failed:\n" + payload.message);
+    closeProgress();
+    showError("The convert didn't work", payload.message || "FFmpeg stopped without saying why.");
   }
 });
+// the finished file's name and, if something didn't go to plan, a note
+function showDone(fileName, warning) {
+  $("doneFile").textContent = fileName || "";
+  $("doneFile").classList.toggle("hidden", !fileName);
+  $("doneWarning").textContent = warning || "";
+  $("doneWarning").classList.toggle("hidden", !warning);
+}
 
 $("vmafBtn").addEventListener("click", async () => {
   if (!vmafCtx) return;
@@ -971,7 +1193,11 @@ $("vmafBtn").addEventListener("click", async () => {
   }
 });
 
-$("cancelBtn").addEventListener("click", () => invoke("cancel_convert"));
+$("cancelBtn").addEventListener("click", () => {
+  $("cancelBtn").disabled = true;
+  $("cancelBtn").textContent = "Stopping…";
+  invoke("cancel_convert");
+});
 $("revealBtn").addEventListener("click", () => invoke("reveal", { path: state.output }));
 $("againBtn").addEventListener("click", () => $("doneOverlay").classList.add("hidden"));
 
@@ -984,9 +1210,18 @@ function setAppModeVisuals(mode) {
   updateConvertLabel();
 }
 function updateConvertLabel() {
-  const el = $("convertBtn").querySelector(".convert-label");
+  const btn = $("convertBtn");
+  const el = btn.querySelector(".convert-label");
+  // a single file can't be converted until its details are read
+  const reading = state.appMode === "convert" && !state.batch && !!state.input && !state.info;
+  btn.disabled = reading || batchCancelling;
+  if (reading) { el.textContent = "Reading the file…"; return; }
   if (state.appMode === "youtube") { el.textContent = "Download"; return; }
-  if (batchRunning) { el.textContent = "Cancel"; return; }
+  if (batchRunning) {
+    const at = batchActive >= 0 ? ` · file ${state.queue.filter((f) => f.status === "done").length + 1} of ${state.queue.length}` : "";
+    el.textContent = "Cancel" + at;
+    return;
+  }
   if (state.batch) { el.textContent = `Convert ${state.queue.length} file${state.queue.length === 1 ? "" : "s"}`; return; }
   el.textContent = "Convert";
 }
@@ -1023,6 +1258,7 @@ function refreshResPills() {
     $("resFirstPill").classList.add("active");
     state.resolution = "source";
   }
+  syncPressed();
 }
 function setAppMode(mode) {
   // leaving convert clears any batch queue
@@ -1030,7 +1266,7 @@ function setAppMode(mode) {
   state.queue = [];
   document.body.dataset.batch = "off";
   setAppModeVisuals(mode);
-  if (mode === "youtube" && state.mode === "gif") setMode("video");
+  if (mode === "youtube" && (state.mode === "gif" || state.mode === "discord")) setMode("video");
   refreshResPills();
   // reset trim for the new context + pull the active source's dimensions
   state.trimEnabled = false;
@@ -1052,9 +1288,11 @@ function setAppMode(mode) {
 }
 // return to the unified landing (clears whatever source was loaded)
 function goLanding() {
+  if (batchRunning) return;
+  thumbCache.clear(); thumbChars = 0;
   sourceGeneration++;
   clearTimeout(ytFetchTimer);
-  clearTimeout(thumbTimer);
+  thumbWant = null;
   clearTimeout(gifEstTimer);
   clearTimeout(ytSizeTimer);
   state.input = null; state.info = null;
@@ -1068,14 +1306,12 @@ function goLanding() {
 $("startOver").addEventListener("click", goLanding);
 
 // ---- batch queue (multiple files, shared settings) ---------
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
+function queueKey(path) { return path.startsWith("/") ? path : path.toLowerCase(); }
 async function loadQueue(paths) {
   const generation = ++sourceGeneration;
   const seen = new Set();
   const unique = paths.filter((p) => {
-    const key = p.toLowerCase();
+    const key = queueKey(p);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -1095,8 +1331,9 @@ async function loadQueue(paths) {
 }
 function batchRowStatusText(f) {
   if (f.status === "active") return Math.round(f.progress || 0) + "%";
+  if (f.status === "done" && f.warning) return "done · original kept";
   if (f.status === "done") return f.savedPct != null ? `done · saved ${f.savedPct}%` : "done";
-  if (f.status === "error") return "failed";
+  if (f.status === "error") return "failed" + (f.error ? " · " + f.error : "");
   if (f.info) {
     const bits = [];
     if (f.info.has_video && f.info.width) bits.push(`${f.info.width}×${f.info.height}`);
@@ -1106,13 +1343,20 @@ function batchRowStatusText(f) {
   return "queued";
 }
 function renderBatchList() {
-  $("batchCount").textContent = `${state.queue.length} file${state.queue.length === 1 ? "" : "s"}`;
+  const total = state.queue.length;
+  const nDone = state.queue.filter((f) => f.status === "done").length;
+  const nFailed = state.queue.filter((f) => f.status === "error").length;
+  let count = `${total} file${total === 1 ? "" : "s"}`;
+  if (nDone) count += ` · ${nDone} done`;
+  if (nFailed) count += ` · ${nFailed} failed${batchRunning ? "" : " (Convert tries them again)"}`;
+  $("batchCount").textContent = count;
   $("batchRows").innerHTML = state.queue.map((f, i) => {
     const cls = f.status === "done" ? "done" : f.status === "error" ? "error" : f.status === "active" ? "active" : "";
-    const x = batchRunning ? "" : `<button class="br-x" data-rm="${i}" title="Remove">×</button>`;
+    const x = batchRunning ? "" : `<button class="br-x" data-rm="${i}" title="Remove" aria-label="Remove ${escapeHtml(f.name)}">×</button>`;
+    const status = batchRowStatusText(f);
     return `<div class="batch-row ${cls}" data-i="${i}">
       <span class="br-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name)}</span>
-      <span class="br-status">${batchRowStatusText(f)}</span>
+      <span class="br-status" title="${escapeHtml(f.error || f.warning || status)}">${escapeHtml(status)}</span>
       ${x}
       <span class="br-fill" style="width:${f.progress || 0}%"></span>
     </div>`;
@@ -1148,14 +1392,19 @@ async function probeQueueFiles(files, generation) {
   await Promise.all(Array.from({ length: count }, () => worker()));
 }
 
-function setRowProgress(i, pct) {
+function setRowProgress(i, pct, payload) {
   const f = state.queue[i];
   if (!f) return;
   f.progress = pct;
   const row = $("batchRows").querySelector(`.batch-row[data-i="${i}"]`);
   if (row) {
     row.querySelector(".br-fill").style.width = pct + "%";
-    row.querySelector(".br-status").textContent = Math.round(pct) + "%";
+    // "38% · 1:12 left" once ffmpeg reports a speed
+    let text = Math.round(pct) + "%";
+    const sp = payload ? parseFloat(payload.speed) : 0;
+    const dur = f.info ? f.info.duration : 0;
+    if (sp > 0 && dur > 0 && pct > 0 && pct < 100) text += " · " + fmtTime((dur * (1 - pct / 100)) / sp) + " left";
+    setText(row.querySelector(".br-status"), text);
   }
 }
 function buildBatchOpts(f) {
@@ -1174,7 +1423,8 @@ function buildBatchOpts(f) {
     resolution: state.resolution,
     format: state.format,
     quality: state.quality,
-    targetSizeMb: state.mode === "video" && state.sizeMode === "target" ? state.targetMb : null,
+    targetSizeMb: state.mode === "discord" ? state.discordMb
+      : state.mode === "video" && state.sizeMode === "target" ? state.targetMb : null,
     trimStart: null,
     trimEnd: null,
     fps: state.mode === "gif" ? state.fps : null,
@@ -1187,7 +1437,8 @@ function buildBatchOpts(f) {
 }
 async function runBatch() {
   if (batchRunning) {            // the button acts as Cancel mid-run
-    batchRunning = false;
+    batchCancelling = true;
+    $("convertBtn").disabled = true;
     invoke("cancel_convert");
     return;
   }
@@ -1196,28 +1447,31 @@ async function runBatch() {
   updateConvertLabel();
   renderBatchList();
   for (let i = 0; i < state.queue.length; i++) {
-    if (!batchRunning) break;
+    if (!batchRunning || batchCancelling) break;
     const f = state.queue[i];
     if (f.status === "done") continue;
     batchActive = i;
-    f.status = "active"; f.progress = 0;
+    f.status = "active"; f.progress = 0; f.error = "";
     renderBatchList();
+    updateConvertLabel();
     try {
-      await new Promise((resolve, reject) => {
+      const result = await new Promise((resolve, reject) => {
         batchResolve = resolve; batchReject = reject;
         invoke("start_convert", { opts: buildBatchOpts(f) }).catch(reject);
       });
+      f.warning = result.warning;
       f.status = "done"; f.progress = 100;
       f.savedPct = (f.info && f.info.size_bytes && lastOutputSize) ? Math.round((1 - lastOutputSize / f.info.size_bytes) * 100) : null;
     } catch (e) {
       batchResolve = batchReject = null;
-      if (e === "cancelled") { f.status = "queued"; batchActive = -1; break; }
-      f.status = "error";
+      if (e === "cancelled") { f.status = "queued"; f.progress = 0; batchActive = -1; break; }
+      f.status = "error"; f.progress = 0;
+      f.error = String(e || "failed"); // shown in the row, so a failed file says why
     }
     batchActive = -1; batchResolve = batchReject = null;
     renderBatchList();
   }
-  batchActive = -1; batchRunning = false;
+  batchActive = -1; batchRunning = false; batchCancelling = false;
   renderBatchList();
   updateConvertLabel();
   const done = state.queue.filter((f) => f.status === "done").length;
@@ -1227,10 +1481,10 @@ async function runBatch() {
 // re-checks queue length each iteration, so added files get converted too)
 async function appendToQueue(paths) {
   const generation = sourceGeneration;
-  const have = new Set(state.queue.map((f) => f.path.toLowerCase()));
+  const have = new Set(state.queue.map((f) => queueKey(f.path)));
   const added = [];
   for (const path of paths) {
-    const key = path.toLowerCase();
+    const key = queueKey(path);
     if (have.has(key)) continue;
     have.add(key);
     added.push({ path, name: splitPath(path).name, status: "queued", info: null, progress: 0 });
@@ -1280,7 +1534,7 @@ function settleDroppedPaint() {
 // one entry point for incoming files: an active queue (or a running batch)
 // absorbs drops instead of being replaced by them
 function handleIncomingPaths(arr, fromNativeDrop = false) {
-  if (!arr || !arr.length) return;
+  if (!arr || !arr.length || !$("progressOverlay").classList.contains("hidden")) return;
   if (fromNativeDrop) settleDroppedPaint();
   if (state.appMode === "convert" && (state.batch || batchRunning)) { appendToQueue(arr); return; }
   if (arr.length === 1) loadFile(arr[0]);
@@ -1289,7 +1543,17 @@ function handleIncomingPaths(arr, fromNativeDrop = false) {
 listen("dropped", ({ payload }) => {
   handleIncomingPaths(Array.isArray(payload) ? payload : [payload], true);
 });
-window.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("drag"); });
+// what a drop will do, shown over a window that already has something loaded
+// (the landing lights up its upload box instead)
+function markDrag() {
+  if (document.body.classList.contains("drag")) return;
+  $("dropHintText").textContent =
+    state.appMode === "convert" && (state.batch || batchRunning) ? "Drop to add to the queue"
+    : state.appMode === "convert" ? "Drop to convert this instead"
+    : "Drop to convert";
+  document.body.classList.add("drag");
+}
+window.addEventListener("dragover", (e) => { e.preventDefault(); markDrag(); });
 window.addEventListener("dragleave", () => document.body.classList.remove("drag"));
 window.addEventListener("drop", (e) => {
   e.preventDefault();
@@ -1298,14 +1562,20 @@ window.addEventListener("drop", (e) => {
     handleIncomingPaths([...e.dataTransfer.files].map((f) => f.name));
   }
 });
-listen("tauri://drag-enter", () => document.body.classList.add("drag"));
+listen("tauri://drag-enter", markDrag);
 listen("tauri://drag-leave", () => document.body.classList.remove("drag"));
 listen("tauri://drag-drop", () => document.body.classList.remove("drag"));
 
 // ---- youtube: fetch info as the link is typed --------------
 let ytFetchTimer;
 // DRM streaming services we resolve to a YouTube match instead of downloading directly
-function isMusicLink(u) { return /spotify\.com|spotify:|music\.apple\.com|tidal\.com|deezer\.com/i.test(u); }
+function isMusicLink(u) {
+  try {
+    const host = new URL(u).hostname;
+    return ["spotify.com", "music.apple.com", "tidal.com", "deezer.com"]
+      .some(domain => host === domain || host.endsWith("." + domain));
+  } catch { return false; }
+}
 
 // begin reading a pasted link (Spotify gets resolved to a YouTube match first)
 function startFetch(raw) {
@@ -1319,7 +1589,7 @@ function startFetch(raw) {
   else { state.dlUrl = raw; fetchYtInfo(raw, raw); }
 }
 
-$("ytUrl").addEventListener("input", () => {
+$("ytUrl").addEventListener("input", (e) => {
   const url = $("ytUrl").value.trim();
   clearTimeout(ytFetchTimer);
   state.ytInfo = null;
@@ -1340,7 +1610,9 @@ $("ytUrl").addEventListener("input", () => {
   else { updateControlsVisibility(); updateTrimStageVisibility(); updateEstimate(); }
   $("ytFetching").textContent = isMusicLink(url) ? "Finding the song…" : "Reading video…";
   $("ytFetching").classList.remove("hidden");
-  ytFetchTimer = setTimeout(() => startFetch(url), 600);
+  // a pasted link is already complete - read it now; typing waits for a pause
+  const pasted = e.inputType === "insertFromPaste" || e.inputType === "insertFromDrop";
+  ytFetchTimer = setTimeout(() => startFetch(url), pasted ? 0 : 600);
 });
 // Enter = fetch right away; tap the error line to retry
 $("ytUrl").addEventListener("keydown", (e) => {
@@ -1361,7 +1633,7 @@ async function resolveAndFetch(raw) {
     if ($("ytUrl").value.trim() !== raw) return; // user kept typing
     state.dlUrl = s.youtubeUrl;
     setMode("audio"); // it's music
-    fetchYtInfo(s.youtubeUrl, raw, { title: s.title, thumbnail: s.thumbnail });
+    fetchYtInfo(s.youtubeUrl, raw, { title: s.title, thumbnail: s.thumbnail }, s.info);
   } catch (e) {
     if ($("ytUrl").value.trim() !== raw) return;
     // Spotify can't fall back to a direct download, so don't show the controls
@@ -1376,10 +1648,11 @@ async function resolveAndFetch(raw) {
   }
 }
 
-async function fetchYtInfo(fetchUrl, raw, override) {
+// `known`: info the music search already read, which saves a second fetch
+async function fetchYtInfo(fetchUrl, raw, override, known) {
   raw = raw || fetchUrl;
   try {
-    const info = await invoke("youtube_info", { url: fetchUrl });
+    const info = known || await invoke("youtube_info", { url: fetchUrl });
     if ($("ytUrl").value.trim() !== raw) return; // user kept typing
     state.dlUrl = fetchUrl;
     if (override) { // Spotify: keep the clean "Artist - Track" name + cover art
@@ -1393,7 +1666,7 @@ async function fetchYtInfo(fetchUrl, raw, override) {
     const chips = [];
     if (info.width && info.height && state.mode !== "audio") chips.push(`${info.width}×${info.height}`);
     if (info.duration) chips.push(fmtTime(info.duration));
-    $("ytChips").innerHTML = chips.map((c) => `<span class="chip">${c}</span>`).join("");
+    $("ytChips").innerHTML = chips.map((c) => `<span class="chip">${escapeHtml(c)}</span>`).join("");
     $("ytInfo").classList.remove("hidden");
     if (info.width && info.height) {
       document.querySelector(".frame-wrap.big").style.setProperty("--ar", `${info.width} / ${info.height}`);
@@ -1451,24 +1724,31 @@ function friendlyYtError(m) {
 listen("yt", ({ payload }) => {
   if (payload.stage === "progress" || payload.stage === "setup") {
     setRing(payload.percent || 0);
-    $("progTitle").textContent = "Downloading…";
-    $("progSub").textContent = payload.status || "downloading";
+    setText($("progTitle"), "Downloading…");
+    setText($("progSub"), payload.status || "downloading");
     $("progressOverlay").classList.remove("hidden");
   } else if (payload.stage === "done") {
     setRing(100);
     state.output = payload.path;
     setTimeout(() => {
-      $("progressOverlay").classList.add("hidden");
+      closeProgress();
       const { name } = splitPath(payload.path);
-      $("doneSub").textContent = name + " - saved to Downloads";
+      showDone(name, "");
+      $("doneSub").textContent = "saved to your Downloads folder";
       $("againBtn").textContent = "Download another";
+      // no quality check for downloads - drop any left over from a convert
+      vmafCtx = null;
+      $("vmafResult").classList.add("hidden");
+      $("vmafResult").textContent = "";
+      $("vmafBtn").classList.add("hidden");
       $("doneOverlay").classList.remove("hidden");
+      $("revealBtn").focus();
     }, 300);
   } else if (payload.stage === "cancelled") {
-    $("progressOverlay").classList.add("hidden");
+    closeProgress();
   } else if (payload.stage === "error") {
-    $("progressOverlay").classList.add("hidden");
-    alert("Download failed:\n" + friendlyYtError(payload.message) + "\n\nBot-checks and hiccups usually pass - try again in a moment.");
+    closeProgress();
+    showError("The download didn't work", friendlyYtError(payload.message) + ". Bot-checks and hiccups usually pass - try again in a moment; it carries on from where it stopped.", payload.message);
   }
 });
 
@@ -1507,9 +1787,10 @@ function syncDelOrig() {
   recomputeOutput();
   updateBatchOutLabel();
 }
-$("delOrigBtn").addEventListener("click", () => {
+$("delOrigBtn").addEventListener("click", async () => {
+  if (batchRunning) return;
+  if (!state.deleteOriginal && !await askUser("Move originals to Trash?", "This applies to all conversions this session, including trimmed clips, GIFs and audio. Keep a backup of anything you need.", "Enable")) return;
   state.deleteOriginal = !state.deleteOriginal;
-  localStorage.setItem("meowverter_delorig", state.deleteOriginal ? "1" : "0");
   syncDelOrig();
 });
 syncDelOrig();
@@ -1521,10 +1802,177 @@ document.addEventListener("visibilitychange", () => setAnimPaused(document.hidde
 window.addEventListener("blur", () => setAnimPaused(true));
 window.addEventListener("focus", () => setAnimPaused(false));
 
+// ---- freeze the app underneath an open overlay ---------------
+// The progress/done/setup overlays cover the app with 72% black and a blur, so
+// its RGB effects can't be seen - but they would keep repainting the whole
+// window every frame, right while ffmpeg wants the CPU. style.css pauses them;
+// pinning #app's hue stops the drifting colors from repainting it too. The
+// overlay itself sits outside #app and keeps drifting.
+const overlayEls = ["progressOverlay", "doneOverlay", "setupOverlay", "dialogOverlay"].map($);
+function syncOverlayFreeze() {
+  const open = overlayEls.some((o) => !o.classList.contains("hidden"));
+  if (open === document.body.classList.contains("overlay-open")) return;
+  document.body.classList.toggle("overlay-open", open);
+  if (open) {
+    const hue = getComputedStyle(document.documentElement).getPropertyValue("--hue").trim();
+    $("app").style.setProperty("--hue", hue);
+  } else {
+    $("app").style.removeProperty("--hue");
+  }
+}
+const overlayWatch = new MutationObserver(syncOverlayFreeze);
+overlayEls.forEach((o) => overlayWatch.observe(o, { attributes: true, attributeFilter: ["class"] }));
+
+// ---- auto converter bar ------------------------------------
+// The batch worker (`meowverter --auto-convert`, a background service) runs on
+// its own; this bar shows what it's doing and passes on requests that it acts
+// on once the current file is finished.
+let autoTimer = 0;
+function renderAuto(a) {
+  const bar = $("autoBar");
+  const st = a && a.available ? a.status : null;
+  const recentlyDone = st && st.state === "done" && Date.now() / 1000 - st.updated < 6 * 3600;
+  const show = !!st && (st.state !== "done" || recentlyDone);
+  if (bar.classList.contains("hidden") === show) {
+    bar.classList.toggle("hidden", !show);
+    fitWindow(true);
+  }
+  if (!show) return;
+  const req = (a.control && a.control.after_current) || "";
+  const left = st.remaining === 1 ? "1 file left" : `${st.remaining} files left`;
+  let counts = `${st.done} done · ${left}`;
+  if (st.failed) counts += ` · ${st.failed} couldn't be converted`;
+  let title = "Auto converter", sub = counts;
+  if (!a.running && st.state !== "done") {
+    title = "Auto converter isn't running";
+  } else if (st.state === "converting") {
+    title = st.current;
+    const eta = st.eta_secs > 0 ? ` · ${fmtTime(st.eta_secs)} left` : "";
+    sub = `${st.detail || Math.floor(st.percent) + "%" + eta} · ${counts}`;
+  } else if (st.state === "paused_for_game") {
+    title = st.current;
+    sub = `${st.detail} - continues by itself afterwards · ${counts}`;
+  } else if (st.state === "paused") {
+    title = "Auto converter paused";
+  } else if (st.state === "shutting_down") {
+    title = "Shutting the PC down…";
+  } else if (st.state === "done") {
+    title = "Auto converter finished ✨";
+    sub = `${st.done} done · ${fmtBytes(st.saved_bytes)} saved`;
+  } else {
+    sub = `${st.detail} · ${counts}`; // waiting for a game / disk space / the drive
+  }
+  if (req === "pause") sub = "Pauses after this file · " + sub;
+  if (req === "shutdown") sub = "PC shuts down after this file · " + sub;
+  setText($("abTitle"), title);
+  setText($("abSub"), sub);
+  const busy = st.state === "converting" || st.state === "paused_for_game";
+  const width = (busy ? st.percent : 0) + "%";
+  if ($("abFill").style.width !== width) $("abFill").style.width = width;
+  const active = a.running && !["paused", "done", "shutting_down"].includes(st.state);
+  $("abPause").classList.toggle("hidden", !active || !!req);
+  $("abShutdown").classList.toggle("hidden", !active || !!req);
+  $("abCancel").classList.toggle("hidden", !active || !req);
+  $("abResume").classList.toggle("hidden", !(st.state === "paused" || (!a.running && st.state !== "done")));
+}
+// Every 2 s while there is a worker to follow; where there has never been
+// one (every Windows install) a look every 30 s is plenty.
+let autoEvery = 0;
+async function pollAuto() {
+  let a = null;
+  try { a = await invoke("auto_status"); renderAuto(a); } catch (e) { /* no worker, nothing to show */ }
+  const every = a && a.available ? 2000 : 30000;
+  if (every !== autoEvery && !document.hidden) {
+    autoEvery = every;
+    clearInterval(autoTimer);
+    autoTimer = setInterval(pollAuto, every);
+  }
+}
+function startAutoPoll() {
+  clearInterval(autoTimer);
+  autoEvery = 0;
+  pollAuto();
+}
+async function autoControl(action) {
+  try { renderAuto(await invoke("auto_control", { action })); } catch (e) { showError("Couldn't reach the auto converter", e); }
+}
+$("abPause").addEventListener("click", () => autoControl("pause_after"));
+$("abShutdown").addEventListener("click", async () => {
+  if (await askUser("Shut the PC down afterwards?", "The PC turns itself off once the file being converted now is finished.", "Shut down after this file")) autoControl("shutdown_after");
+});
+$("abCancel").addEventListener("click", () => autoControl("cancel_request"));
+$("abResume").addEventListener("click", () => autoControl("resume"));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { clearInterval(autoTimer); autoEvery = 0; }
+  else startAutoPoll();
+});
+
+// ---- keyboard ------------------------------------------------
+// Esc closes a message or the "done" card. Ctrl+O opens files, Ctrl+Enter
+// starts the convert/download. Tab stays inside whichever card is open.
+function topOverlay() {
+  for (const id of ["dialogOverlay", "setupOverlay", "doneOverlay", "progressOverlay"]) {
+    if (!$(id).classList.contains("hidden")) return $(id);
+  }
+  return null;
+}
+document.addEventListener("keydown", (e) => {
+  const over = topOverlay();
+  if (e.key === "Escape") {
+    if (over === $("dialogOverlay")) closeDialog(dialogCancelValue);
+    else if (over === $("doneOverlay")) $("againBtn").click();
+    return;
+  }
+  if (e.key === "Tab" && over) {
+    const stops = [...over.querySelectorAll("button:not(.hidden):not(:disabled)")];
+    if (!stops.length) { e.preventDefault(); return; }
+    const at = stops.indexOf(document.activeElement);
+    const next = e.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at < 0 || at === stops.length - 1 ? 0 : at + 1);
+    e.preventDefault();
+    stops[next].focus();
+    return;
+  }
+  if (over || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (e.key === "o" || e.key === "O") {
+    e.preventDefault();
+    if (state.appMode === "convert" && state.batch) $("batchAdd").click();
+    else pickFile();
+  } else if (e.key === "Enter") {
+    const btn = $("convertBtn");
+    if (!$("controls").classList.contains("hidden") && !btn.disabled) { e.preventDefault(); btn.click(); }
+  }
+});
+// a link pasted anywhere on the landing lands in the link box
+document.addEventListener("paste", (e) => {
+  if (topOverlay() || state.appMode === "convert") return;
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+  const text = ((e.clipboardData && e.clipboardData.getData("text")) || "").trim();
+  if (!/^https?:\/\/\S+$/i.test(text)) return;
+  e.preventDefault();
+  const box = $("ytUrl");
+  box.value = text;
+  box.focus();
+  box.dispatchEvent(new InputEvent("input", { inputType: "insertFromPaste" }));
+});
+
+// ---- tell assistive tech which choice is picked --------------
+function syncPressed() {
+  document.querySelectorAll(".pill, .modebtn").forEach((b) => {
+    const on = b.classList.contains("active") ? "true" : "false";
+    if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on);
+  });
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest && e.target.closest(".pill, .modebtn, #trimReset, #startOver")) setTimeout(syncPressed, 0);
+});
+
 // ---- boot --------------------------------------------------
 setAppModeVisuals("landing");
 updateControlsVisibility();
+syncPressed();
 checkFfmpeg();
+startAutoPoll();
 // re-check for an ffmpeg update every 6 hours while the app stays open
 setInterval(checkFfmpegUpdate, 6 * 60 * 60 * 1000);
 // check for a new Meowverter version on launch, then every 6 hours

@@ -1,44 +1,38 @@
-# Meowverter 🏳️‍🌈
+# Meowverter
 
-Meowverter is my simple all-in-one video converter and downloader for Windows.
-I made it because FFmpeg is amazing, but it does not need to feel complicated.
+Meowverter is a desktop converter and downloader for Linux and Windows. Drop a file or a queue onto the window, or paste a video or music link.
 
-Drop in a video or paste a link and Meowverter figures out what to show you. The
-design is pure OLED black with pride RGB colors, smooth animations, and a UI that
-actually feels nice to use.
+- Convert to MP4 with HEVC or AV1, or to WebM with VP9.
+- Trim a clip, make a GIF, extract audio to MP3, M4A or WAV, or compare video quality with VMAF.
+- Make an H.264 Discord clip within the selected size budget. A regular target-size conversion is an estimate.
+- Download with yt-dlp. Music links search for a public match, which may be a different recording.
 
-![Meowverter converting a video](docs/screenshot.png)
+## Build and run
 
-## Download ⬇️
+Install Rust, the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform and a recent FFmpeg with FFprobe. Linux uses system media tools. Install yt-dlp and Deno for downloads. The Windows build can fetch verified tool archives on demand.
 
-Go to the [latest release](https://github.com/freyavalerie/meowverter/releases/latest),
-download the setup `.exe`, and run it. Meowverter is made for 64-bit Windows 10
-and Windows 11.
+On Linux, run these commands from the project root.
 
-Windows might complain about an unknown publisher the first time. That is only
-because I have not bought a Windows code-signing certificate yet. Click "More
-info" and then "Run anyway". After installing, Meowverter can update itself from
-inside the app.
+```sh
+bash scripts/build-linux.sh
+./src-tauri/target/release/meowverter
+```
 
-FFmpeg and the downloader tools set themselves up automatically, so you do not
-need to install anything else.
+On Windows, run `build-release.bat` and then `run.bat`. The app uses Rust and a static web interface. No frontend package installation is required.
 
-## What it can do ✨
+## Privacy and file safety
 
-- Convert videos to MP4 H.265, AV1, or WebM
-- Pick a quality preset or aim for an exact file size for Discord
-- Automatically use the fastest supported NVIDIA, AMD, or Intel encoder
-- Fall back to your CPU when the selected format needs it
-- Trim to the exact frame with a large live preview
-- Rip audio to MP3, M4A, or WAV
-- Make GIFs with resolution, FPS, quality, trimming, and a live size estimate
-- Download videos from YouTube, TikTok, Facebook, X, Twitch, SoundCloud, and more
-- Match Spotify, Apple Music, Deezer, and Tidal songs with a downloadable source
-- Queue multiple videos and convert all of them with the same settings
-- Optionally move originals to the Recycle Bin after a successful conversion
-- Keep converted files easy to spot with the `_Meowverter` name
-- Compare the result to the original with a VMAF quality score
-- Show progress, download speed, ETA, estimated size, and space saved
-- Update Meowverter and FFmpeg from inside the app
+The default is to keep originals. The window asks before enabling recycling for the session. A trimmed clip, audio extraction or GIF can contain only part of the original, so leave this off for irreplaceable files. Meowverter removes imported media tags and chapters during conversion. It does not anonymize the picture, sound, file name or files fetched directly by the downloader.
 
-That is basically it. Simple when you want it, powerful when you need it.
+Pasted links trigger network requests to the selected service, media hosts and possibly search providers. Do not paste private access links. Update system tools using the package manager. Plain builds have no app release feed. Signed release configuration is described in the [technical notes](docs/HOW-MEOWVERTER-WORKS.md).
+
+## Tests
+
+From `src-tauri`, run `cargo test --locked` with FFmpeg and FFprobe on PATH. The optional download test needs Python, yt-dlp and a loopback socket. It serves a generated test clip locally.
+
+```sh
+cargo test --locked -- --ignored tests::loopback_download
+python ../scripts/test_auto.py target/release/meowverter
+```
+
+The second command checks the Linux worker in a disposable directory. No live recordings are needed.
